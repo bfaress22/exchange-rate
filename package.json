@@ -8,7 +8,12 @@
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:scrapers": "node scripts/test-local.js",
+    "test:real-scraping": "node scripts/test-real-scraping.js",
+    "test:scrapers-direct": "node scripts/test-scrapers-direct.js",
+    "test:api": "curl http://localhost:8080/api/exchange-rates",
+    "deploy": "vercel"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",
@@ -48,7 +53,9 @@
     "input-otp": "^1.4.2",
     "lucide-react": "^0.462.0",
     "next-themes": "^0.3.0",
-    "puppeteer": "^24.20.0",
+    "@sparticuz/chromium": "^131.0.0",
+    "@vercel/node": "^3.0.21",
+    "puppeteer-core": "^23.5.0",
     "react": "^18.3.1",
     "react-day-picker": "^8.10.1",
     "react-dom": "^18.3.1",

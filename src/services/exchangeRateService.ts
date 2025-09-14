@@ -15,60 +15,57 @@ interface BankRates {
   lastUpdated: string;
 }
 
-// Données de démonstration - à remplacer par les vraies données scrapées
-export const mockExchangeRates: BankRates[] = [
-  {
-    bankName: "Bank Populaire",
-    rates: [
-      {
-        currency: "USD",
-        buyRate: 9.8500,
-        sellRate: 10.1200,
-        change: 0.0120,
-        changePercent: 0.12
-      },
-      {
-        currency: "EUR", 
-        buyRate: 10.6800,
-        sellRate: 10.9500,
-        change: -0.0080,
-        changePercent: -0.07
-      }
-    ],
-    lastUpdated: new Date().toLocaleString('fr-FR')
-  },
-  {
-    bankName: "Attijariwafa Bank",
-    rates: [
-      {
-        currency: "USD",
-        buyRate: 9.8600,
-        sellRate: 10.1100,
-        change: 0.0100,
-        changePercent: 0.10
-      },
-      {
-        currency: "EUR",
-        buyRate: 10.6900,
-        sellRate: 10.9400,
-        change: -0.0060,
-        changePercent: -0.06
-      }
-    ],
-    lastUpdated: new Date().toLocaleString('fr-FR')
-  }
-];
+// NOTE: Toutes les données mock ont été supprimées
+// L'application utilise maintenant uniquement les données réelles scrapées
 
 export class ExchangeRateService {
   
-  // Méthode pour obtenir les taux de change (actuellement mock data)
+  // Méthode pour obtenir les taux de change depuis l'API Vercel
   static async getExchangeRates(): Promise<BankRates[]> {
-    // Simulation d'un délai d'API
-    await new Promise(resolve => setTimeout(resolve, 1000));
+    // Détecter l'environnement pour construire l'URL
+    const baseUrl = process.env.NODE_ENV === 'production' 
+      ? 'https://your-app-name.vercel.app' // À remplacer par votre URL Vercel
+      : 'http://localhost:8080';
+      
+    const response = await fetch(`${baseUrl}/api/exchange-rates`, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      // Cache côté client pour éviter les requêtes excessives
+      cache: 'no-cache',
+    });
+
+    if (!response.ok) {
+      throw new Error(`Erreur HTTP: ${response.status} - ${response.statusText}`);
+    }
+
+    const data = await response.json();
     
-    // TODO: Implémenter l'appel à votre Supabase Edge Function
-    // qui utilisera Puppeteer pour scraper les sites des banques
-    return mockExchangeRates;
+    // Validation stricte des données
+    if (!Array.isArray(data) || data.length === 0) {
+      throw new Error('Aucune donnée de taux de change reçue de l\'API');
+    }
+
+    // Validation des données de chaque banque
+    for (const bank of data) {
+      if (!bank.bankName || !Array.isArray(bank.rates) || bank.rates.length === 0) {
+        throw new Error(`Données invalides pour la banque: ${bank.bankName || 'Inconnue'}`);
+      }
+      
+      for (const rate of bank.rates) {
+        if (!rate.currency || typeof rate.buyRate !== 'number' || typeof rate.sellRate !== 'number') {
+          throw new Error(`Taux invalide pour ${rate.currency} chez ${bank.bankName}`);
+        }
+        
+        if (rate.buyRate <= 0 || rate.sellRate <= 0 || rate.buyRate >= rate.sellRate) {
+          throw new Error(`Taux incohérents pour ${rate.currency}: achat=${rate.buyRate}, vente=${rate.sellRate}`);
+        }
+      }
+    }
+
+    console.log('✅ Données réelles de taux de change validées et récupérées');
+    return data;
   }
 
   // Méthode pour préparer les données de comparaison
