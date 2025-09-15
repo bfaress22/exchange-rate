@@ -1,72 +1,100 @@
-// Service pour gérer les taux de change
-// Note: Le scraping avec Puppeteer doit être fait côté serveur (Supabase Edge Functions)
+// Service pour gérer les taux de change - Architecture robuste inspirée d'un code qui fonctionne
+import { scrapeBankPage } from './puppeteerApi';
+import { parseExchangeRates, ExchangeRate, BankRates } from './exchangeRateParser';
 
-interface ExchangeRate {
-  currency: string;
-  buyRate: number;
-  sellRate: number;
-  change?: number;
-  changePercent?: number;
-}
-
-interface BankRates {
-  bankName: string;
-  rates: ExchangeRate[];
-  lastUpdated: string;
-}
-
-// NOTE: Toutes les données mock ont été supprimées
-// L'application utilise maintenant uniquement les données réelles scrapées
+// Configuration des banques
+const BANKS_CONFIG = [
+  {
+    name: 'Bank Populaire',
+    url: 'https://bpnet.gbp.ma/Public/FinaServices/ExchangeRate'
+  },
+  {
+    name: 'Attijariwafa Bank', 
+    url: 'https://attijarinet.attijariwafa.com/particulier/public/coursdevise'
+  }
+];
 
 export class ExchangeRateService {
   
-  // Méthode pour obtenir les taux de change depuis l'API Vercel
+  // Méthode pour obtenir les taux de change en scrapant directement
   static async getExchangeRates(): Promise<BankRates[]> {
-    // Détecter l'environnement pour construire l'URL
-    const baseUrl = process.env.NODE_ENV === 'production' 
-      ? 'https://your-app-name.vercel.app' // À remplacer par votre URL Vercel
-      : 'http://localhost:8080';
-      
-    const response = await fetch(`${baseUrl}/api/exchange-rates`, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      // Cache côté client pour éviter les requêtes excessives
-      cache: 'no-cache',
-    });
-
-    if (!response.ok) {
-      throw new Error(`Erreur HTTP: ${response.status} - ${response.statusText}`);
-    }
-
-    const data = await response.json();
+    console.log('🏦 Starting real-time exchange rates scraping...');
     
-    // Validation stricte des données
-    if (!Array.isArray(data) || data.length === 0) {
-      throw new Error('Aucune donnée de taux de change reçue de l\'API');
-    }
-
-    // Validation des données de chaque banque
-    for (const bank of data) {
-      if (!bank.bankName || !Array.isArray(bank.rates) || bank.rates.length === 0) {
-        throw new Error(`Données invalides pour la banque: ${bank.bankName || 'Inconnue'}`);
-      }
-      
-      for (const rate of bank.rates) {
-        if (!rate.currency || typeof rate.buyRate !== 'number' || typeof rate.sellRate !== 'number') {
-          throw new Error(`Taux invalide pour ${rate.currency} chez ${bank.bankName}`);
+    const results: BankRates[] = [];
+    const errors: string[] = [];
+    
+    // Scraper chaque banque en parallèle
+    const bankPromises = BANKS_CONFIG.map(async (bank) => {
+      try {
+        console.log(`🔄 Scraping ${bank.name}...`);
+        
+        // Utiliser l'API de scraping générique
+        const scrapingResult = await scrapeBankPage(bank.name, bank.url);
+        
+        if (!scrapingResult.success || !scrapingResult.data) {
+          throw new Error(`No data received from ${bank.name}`);
         }
         
-        if (rate.buyRate <= 0 || rate.sellRate <= 0 || rate.buyRate >= rate.sellRate) {
-          throw new Error(`Taux incohérents pour ${rate.currency}: achat=${rate.buyRate}, vente=${rate.sellRate}`);
+        // Parser intelligemment le HTML
+        const rates = parseExchangeRates(scrapingResult.data, bank.name);
+        
+        if (rates.length === 0) {
+          throw new Error(`No exchange rates found in ${bank.name} HTML`);
         }
+        
+        // Valider que nous avons au moins USD et EUR
+        const usdRate = rates.find(r => r.currency === 'USD');
+        const eurRate = rates.find(r => r.currency === 'EUR');
+        
+        if (!usdRate || !eurRate) {
+          throw new Error(`Missing required currencies in ${bank.name}: USD=${!!usdRate}, EUR=${!!eurRate}`);
+        }
+        
+        const bankRates: BankRates = {
+          bankName: bank.name,
+          rates,
+          lastUpdated: new Date().toLocaleString('fr-FR')
+        };
+        
+        console.log(`✅ Successfully scraped ${bank.name}: ${rates.length} rates`);
+        return bankRates;
+        
+      } catch (error) {
+        const errorMsg = `❌ ${bank.name} failed: ${error instanceof Error ? error.message : 'Unknown error'}`;
+        console.error(errorMsg);
+        errors.push(errorMsg);
+        return null;
       }
+    });
+    
+    // Attendre tous les résultats avec un timeout
+    const bankResults = await Promise.race([
+      Promise.all(bankPromises),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Scraping timeout')), 15000))
+    ]) as (BankRates | null)[];
+    
+    // Filtrer les résultats valides
+    bankResults.forEach(result => {
+      if (result) {
+        results.push(result);
+      }
+    });
+    
+    // Validation finale
+    if (results.length === 0) {
+      const allErrors = errors.join('; ');
+      throw new Error(`All banks failed to provide data: ${allErrors}`);
     }
-
-    console.log('✅ Données réelles de taux de change validées et récupérées');
-    return data;
+    
+    if (results.length < BANKS_CONFIG.length) {
+      console.warn(`⚠️ Only ${results.length}/${BANKS_CONFIG.length} banks succeeded: ${errors.join('; ')}`);
+    }
+    
+    console.log(`🎉 Exchange rates scraping completed: ${results.length} banks, ${results.reduce((acc, bank) => acc + bank.rates.length, 0)} total rates`);
+    
+    return results;
   }
+
 
   // Méthode pour préparer les données de comparaison
   static prepareComparisonData(bankRates: BankRates[]) {
